@@ -17,7 +17,7 @@ export function ContractsScreen() {
   const { activeChain } = useChainProfile();
   const { wallet } = useWallet();
   const { isConnected: isExtensionConnected, address: extensionAddress } = useExtensionWallet();
-  const { instantiate, execute, listCodes, listContractsByCreator } = useNodeClient();
+  const { instantiate, execute, listCodes, listContractsByCreator, listContractsByCode } = useNodeClient();
   const { addToast } = useToast();
   
   const [activeTab, setActiveTab] = useState<'instantiate' | 'execute'>('instantiate');
@@ -33,19 +33,79 @@ export function ContractsScreen() {
   const [isLoadingCodes, setIsLoadingCodes] = useState(false);
   const [remoteContracts, setRemoteContracts] = useState<Array<{ address: string }>>([]);
   const [isLoadingContracts, setIsLoadingContracts] = useState(false);
+  const [contractsByCode, setContractsByCode] = useState<Array<{ address: string }>>([]);
+  const [isLoadingContractsByCode, setIsLoadingContractsByCode] = useState(false);
+  const [selectedExecCodeId, setSelectedExecCodeId] = useState('');
   const [registrySelection, setRegistrySelection] = useState<string>('');
   const [execRegistrySelection, setExecRegistrySelection] = useState<string>('');
   const [execTemplateSelection, setExecTemplateSelection] = useState<string>('');
+  const [instantiateTemplateSelection, setInstantiateTemplateSelection] = useState<string>('');
+  const [fundAmount, setFundAmount] = useState('');
+  const [fundDenom, setFundDenom] = useState('');
+  const [templateNeedsFunding, setTemplateNeedsFunding] = useState(false);
 
   const chainContracts = getContractsByChain(activeChain.id);
   const registryContracts: ChainContract[] = getContractsForChain(contractsRegistry, activeChain.id);
+  const defaultDenom = React.useMemo(() => {
+    const denom = activeChain.coinDenom || '';
+    if (!denom) return '';
+    const lower = denom.toLowerCase();
+    return lower.startsWith('u') ? lower : `u${lower}`;
+  }, [activeChain.coinDenom]);
 
   const activeAddress = isExtensionConnected ? extensionAddress : wallet?.address;
+  const combinedContracts = React.useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Array<{ address: string; label?: string }> = [];
+    contractsByCode.forEach((c) => {
+      if (!seen.has(c.address)) {
+        combined.push({ address: c.address });
+        seen.add(c.address);
+      }
+    });
+    remoteContracts.forEach((c) => {
+      if (!seen.has(c.address)) {
+        combined.push({ address: c.address });
+        seen.add(c.address);
+      }
+    });
+    chainContracts.forEach((c) => {
+      if (!seen.has(c.address)) {
+        combined.push({ address: c.address, label: c.codeId ? `Code ID: ${c.codeId}` : undefined });
+        seen.add(c.address);
+      }
+    });
+    return combined;
+  }, [contractsByCode, remoteContracts, chainContracts]);
+
+  const loadContractsByCode = React.useCallback(async (code: string) => {
+    setContractsByCode([]);
+    setSelectedContract('');
+    if (!code) return;
+    setIsLoadingContractsByCode(true);
+    try {
+      const list = await listContractsByCode(code);
+      setContractsByCode(list);
+    } catch (error) {
+      setContractsByCode([]);
+      addToast('error', 'Failed to fetch contracts by code', error instanceof Error ? error.message : 'Unknown error');
+    } finally {
+      setIsLoadingContractsByCode(false);
+    }
+  }, [listContractsByCode, addToast]);
 
   React.useEffect(() => {
     let mounted = true;
     setSelectedCodeId('');
     setRegistrySelection('');
+    setInstantiateTemplateSelection('');
+    setSelectedExecCodeId('');
+    setContractsByCode([]);
+    setExecRegistrySelection('');
+    setExecTemplateSelection('');
+    setFundAmount('');
+    setFundDenom('');
+    setTemplateNeedsFunding(false);
     const fetchCodes = async () => {
       setIsLoadingCodes(true);
       try {
@@ -57,7 +117,7 @@ export function ContractsScreen() {
         if (mounted) {
           setAvailableCodes([]);
         }
-        addToast('error', 'No se pudieron obtener los Code IDs', error instanceof Error ? error.message : 'Error desconocido');
+        addToast('error', 'Failed to fetch code IDs', error instanceof Error ? error.message : 'Unknown error');
       } finally {
         if (mounted) {
           setIsLoadingCodes(false);
@@ -75,6 +135,11 @@ export function ContractsScreen() {
     setRemoteContracts([]);
     setExecRegistrySelection('');
     setExecTemplateSelection('');
+    setContractsByCode([]);
+    setSelectedExecCodeId('');
+    setFundAmount('');
+    setFundDenom('');
+    setTemplateNeedsFunding(false);
     if (!activeAddress) return;
 
     const fetchContracts = async () => {
@@ -88,7 +153,7 @@ export function ContractsScreen() {
         if (mounted) {
           setRemoteContracts([]);
         }
-        addToast('error', 'No se pudieron obtener los contratos del nodo', error instanceof Error ? error.message : 'Error desconocido');
+        addToast('error', 'Failed to fetch contracts from node', error instanceof Error ? error.message : 'Unknown error');
       } finally {
         if (mounted) {
           setIsLoadingContracts(false);
@@ -143,7 +208,7 @@ export function ContractsScreen() {
       addToast(
         'success', 
         'Contract instantiated', 
-        `Address: ${response.contract_address}${response.txHash ? ` • Tx: ${response.txHash}` : ''}`
+        `Address: ${response.contract_address}${response.txHash ? ` | Tx: ${response.txHash}` : ''}`
       );
       setSelectedCodeId('');
       setInitMessage('{}');
@@ -173,13 +238,38 @@ export function ContractsScreen() {
       return;
     }
 
+    // Build funds array if provided
+    let funds;
+    const amountTrim = fundAmount.trim();
+    const denomTrim = fundDenom.trim();
+    if (templateNeedsFunding && (!amountTrim || !denomTrim)) {
+      addToast('error', 'Funding required', 'This method requires funds. Please set amount and denom.');
+      return;
+    }
+    if (amountTrim) {
+      const isNum = !Number.isNaN(Number(amountTrim)) && Number(amountTrim) > 0;
+      if (!isNum) {
+        addToast('error', 'Invalid amount', 'Funding amount must be a positive number.');
+        return;
+      }
+      if (!denomTrim) {
+        addToast('error', 'Missing denom', 'Please set a denom for the funding amount.');
+        return;
+      }
+      funds = [{ amount: amountTrim, denom: denomTrim }];
+    }
+
     setIsProcessing(true);
     try {
-      const response = await execute(selectedContract, executeMessage, activeAddress);
+      const response = await execute(selectedContract, executeMessage, activeAddress, funds);
       setResult(response);
       setResultType('execute');
       addToast('success', 'Execute successful', 'Transaction completed');
       setExecuteMessage('{}');
+      setFundAmount('');
+      setFundDenom('');
+      setTemplateNeedsFunding(false);
+      setExecTemplateSelection('');
     } catch (error) {
       addToast('error', 'Execute failed', error instanceof Error ? error.message : 'Unknown error');
     } finally {
@@ -224,12 +314,13 @@ export function ContractsScreen() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div>
-              <label className="text-sm font-medium">Plantillas conocidas (registry)</label>
+              <label className="text-sm font-medium">Registry templates</label>
               <select
                 value={registrySelection}
                 onChange={(e) => {
                   const id = e.target.value;
                   setRegistrySelection(id);
+                  setInstantiateTemplateSelection('');
                   const selected = registryContracts.find(c => c.id === id);
                   if (selected?.codeId) {
                     setSelectedCodeId(String(selected.codeId));
@@ -237,17 +328,46 @@ export function ContractsScreen() {
                 }}
                 className="w-full rounded-md border border-input bg-background px-3 py-2"
               >
-                <option value="">Opcional: selecciona un contrato conocido...</option>
+                <option value="">Optional: pick a known contract...</option>
                 {registryContracts.map((contract) => (
                   <option key={contract.id} value={contract.id} disabled={!contract.codeId}>
-                    {contract.label} {contract.codeId ? `(Code ID: ${contract.codeId})` : '(sin codeId)'}
+                    {contract.label} {contract.codeId ? `(Code ID: ${contract.codeId})` : '(codeId pending)'}
                   </option>
                 ))}
               </select>
               <p className="text-xs text-muted-foreground mt-1">
-                Usa el registry para rellenar automáticamente el Code ID si ya está configurado.
+                Use the registry to auto-fill the Code ID when configured.
               </p>
             </div>
+
+            {registrySelection && (
+              <div>
+                <label className="text-sm font-medium">Instantiate template</label>
+                <select
+                  value={instantiateTemplateSelection}
+                  onChange={(e) => {
+                    const tmpl = registryContracts
+                      .find(c => c.id === registrySelection)?.instantiate
+                      ?.find(t => t.name === e.target.value);
+                    setInstantiateTemplateSelection(e.target.value);
+                    if (tmpl) {
+                      setInitMessage(JSON.stringify(tmpl.sample, null, 2));
+                    }
+                  }}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2"
+                >
+                  <option value="">Select init template...</option>
+                  {registryContracts.find(c => c.id === registrySelection)?.instantiate?.map((tmpl) => (
+                    <option key={tmpl.name} value={tmpl.name}>
+                      {tmpl.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Prefills the init JSON using the selected template.
+                </p>
+              </div>
+            )}
 
             <div>
               <label className="text-sm font-medium">Select Code ID</label>
@@ -266,7 +386,7 @@ export function ContractsScreen() {
               </select>
               {availableCodes.length === 0 && !isLoadingCodes && (
                 <p className="text-sm text-muted-foreground mt-1">
-                  No hay Code IDs disponibles desde el nodo. Verifica que existan códigos subidos en la cadena.
+                  No code IDs available from node. Ensure there are uploaded codes on chain.
                 </p>
               )}
             </div>
@@ -315,46 +435,83 @@ export function ContractsScreen() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div>
+              <label className="text-sm font-medium">Filter by Code ID (optional)</label>
+              <select
+                value={selectedExecCodeId}
+                onChange={(e) => {
+                  const code = e.target.value;
+                  setSelectedExecCodeId(code);
+                  setExecRegistrySelection('');
+                  setExecTemplateSelection('');
+                  setTemplateNeedsFunding(false);
+                  setFundAmount('');
+                  setFundDenom('');
+                  loadContractsByCode(code);
+                }}
+                className="w-full rounded-md border border-input bg-background px-3 py-2"
+              >
+                <option value="">Select code (from chain)...</option>
+                {availableCodes.map((code) => (
+                  <option key={code.codeId} value={code.codeId}>
+                    {code.codeId}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
               <label className="text-sm font-medium">Select Contract</label>
               <select
                 value={selectedContract}
                 onChange={(e) => setSelectedContract(e.target.value)}
                 className="w-full rounded-md border border-input bg-background px-3 py-2"
-                disabled={remoteContracts.length === 0 || !activeAddress || isLoadingContracts}
+                disabled={
+                  !activeAddress ||
+                  (combinedContracts.length === 0 && !isLoadingContracts && !isLoadingContractsByCode)
+                }
               >
                 <option value="">
-                  {isLoadingContracts ? 'Loading contracts...' : 'Select contract...'}
+                  {isLoadingContracts || isLoadingContractsByCode ? 'Loading contracts...' : 'Select contract...'}
                 </option>
-                {remoteContracts.map((contract) => (
+                {combinedContracts.map((contract) => (
                   <option key={contract.address} value={contract.address}>
-                    {contract.address}
+                    {contract.address}{contract.label ? ` (${contract.label})` : ''}
                   </option>
                 ))}
               </select>
               {!activeAddress && (
                 <p className="text-sm text-muted-foreground mt-1">
-                  Conecta una wallet para listar contratos asociados.
+                  Connect a wallet to list contracts.
                 </p>
               )}
-              {remoteContracts.length === 0 && activeAddress && !isLoadingContracts && (
+              {combinedContracts.length === 0 && activeAddress && !isLoadingContracts && !isLoadingContractsByCode && (
                 <p className="text-sm text-muted-foreground mt-1">
-                  No contracts found on-chain for this address.
+                  No contracts found on-chain for this address. You can also instantiate to add one.
                 </p>
               )}
             </div>
 
             <div>
-              <label className="text-sm font-medium">Plantillas (registry)</label>
+              <label className="text-sm font-medium">Exec templates (registry)</label>
               <select
                 value={execRegistrySelection}
                 onChange={(e) => {
                   const id = e.target.value;
                   setExecRegistrySelection(id);
                   setExecTemplateSelection('');
+                  setTemplateNeedsFunding(false);
+                  setFundAmount('');
+                  setFundDenom('');
+                  const selected = registryContracts.find(c => c.id === id);
+                  if (selected?.codeId) {
+                    const code = String(selected.codeId);
+                    setSelectedExecCodeId(code);
+                    loadContractsByCode(code);
+                  }
                 }}
                 className="w-full rounded-md border border-input bg-background px-3 py-2"
               >
-                <option value="">Opcional: selecciona contrato para ver métodos...</option>
+                <option value="">Optional: pick a contract to see methods...</option>
                 {registryContracts.map((contract) => (
                   <option key={contract.id} value={contract.id}>
                     {contract.label} {contract.codeId ? `(Code ID: ${contract.codeId})` : ''}
@@ -365,17 +522,25 @@ export function ContractsScreen() {
                 <select
                   value={execTemplateSelection}
                   onChange={(e) => {
+                    const name = e.target.value;
                     const tmpl = registryContracts
                       .find(c => c.id === execRegistrySelection)?.exec
-                      ?.find(t => t.name === e.target.value);
-                    setExecTemplateSelection(e.target.value);
+                      ?.find(t => t.name === name);
+                    setExecTemplateSelection(name);
+                    setTemplateNeedsFunding(!!tmpl?.needFunding);
+                    setFundAmount('');
+                    if (tmpl?.needFunding) {
+                      setFundDenom((current) => current || defaultDenom);
+                    } else {
+                      setFundDenom('');
+                    }
                     if (tmpl) {
                       setExecuteMessage(JSON.stringify(tmpl.sample, null, 2));
                     }
                   }}
                   className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2"
                 >
-                  <option value="">Selecciona método (exec)...</option>
+                  <option value="">Select method template...</option>
                   {registryContracts.find(c => c.id === execRegistrySelection)?.exec?.map((tmpl) => (
                     <option key={tmpl.name} value={tmpl.name}>
                       {tmpl.name}
@@ -384,7 +549,29 @@ export function ContractsScreen() {
                 </select>
               )}
               <p className="text-xs text-muted-foreground mt-1">
-                Elige una plantilla para rellenar el JSON de ejecución.
+                Pick a template to prefill the execute JSON.
+              </p>
+            </div>
+
+            <div>
+              <label className="text-sm font-medium">Funds (optional)</label>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Input
+                  placeholder="amount (e.g. 1000000)"
+                  inputMode="decimal"
+                  value={fundAmount}
+                  onChange={(e) => setFundAmount(e.target.value)}
+                />
+                <Input
+                  placeholder={defaultDenom || 'denom (e.g. upasg)'}
+                  value={fundDenom}
+                  onChange={(e) => setFundDenom(e.target.value)}
+                />
+              </div>
+              <p className={`text-xs mt-1 ${templateNeedsFunding ? 'text-destructive' : 'text-muted-foreground'}`}>
+                {templateNeedsFunding
+                  ? 'This method requires funds. Set both amount and denom.'
+                  : 'Optional funds to attach to the execute transaction.'}
               </p>
             </div>
 
@@ -478,7 +665,7 @@ export function ContractsScreen() {
                     <div>
                       <div className="font-mono text-sm">{contract.address}</div>
                       <div className="text-sm text-muted-foreground">
-                        Code ID: {contract.codeId} · Instantiated: {contract.instantiatedAt.toLocaleString()}
+                        Code ID: {contract.codeId} - Instantiated: {contract.instantiatedAt.toLocaleString()}
                       </div>
                       {contract.instantiateTxHash && (
                         <div className="text-sm text-muted-foreground break-all">

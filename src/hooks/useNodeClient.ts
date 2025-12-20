@@ -18,6 +18,7 @@ interface UseNodeClientReturn {
   uploadCode: (wasmBinary: ArrayBuffer, senderAddress: string) => Promise<UploadCodeResponse>;
   listCodes: () => Promise<Array<{ codeId: string; creator?: string }>>;
   listContractsByCreator: (creatorAddress: string) => Promise<Array<{ address: string }>>;
+  listContractsByCode: (codeId: string) => Promise<Array<{ address: string }>>;
   instantiate: (
     codeId: string, 
     initMsg: string, 
@@ -27,7 +28,8 @@ interface UseNodeClientReturn {
   execute: (
     contractAddress: string, 
     executeMsg: string, 
-    senderAddress: string
+    senderAddress: string,
+    funds?: { denom: string; amount: string }[]
   ) => Promise<ExecuteResponse>;
   checkConnection: () => Promise<ConnectionStatus>;
   connectionStatus: ConnectionStatus;
@@ -182,6 +184,27 @@ export function useNodeClient(): UseNodeClientReturn {
     return addresses.filter(Boolean).map((address) => ({ address }));
   }, [effectiveRestUrl, effectiveRpcUrl]);
 
+  const listContractsByCode = useCallback(async (codeId: string): Promise<Array<{ address: string }>> => {
+    const base = effectiveRestUrl || effectiveRpcUrl;
+    const url = `${base.replace(/\/$/, '')}/cosmwasm/wasm/v1/code/${codeId}/contracts?pagination.limit=200`;
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to fetch contracts by code: ${response.status} ${text}`);
+    }
+
+    const data = await response.json();
+    const addresses: string[] = data.contracts || data.contract_addresses || [];
+    return addresses.filter(Boolean).map((address) => ({ address }));
+  }, [effectiveRestUrl, effectiveRpcUrl]);
+
   const uploadCode = useCallback(async (
     wasmBinary: ArrayBuffer, 
     senderAddress: string
@@ -261,7 +284,8 @@ export function useNodeClient(): UseNodeClientReturn {
   const execute = useCallback(async (
     contractAddress: string, 
     executeMsg: string, 
-    senderAddress: string
+    senderAddress: string,
+    funds?: { denom: string; amount: string }[]
   ): Promise<ExecuteResponse> => {
     const signer = await buildSigner();
 
@@ -276,7 +300,10 @@ export function useNodeClient(): UseNodeClientReturn {
       sender: senderAddress,
       contract: contractAddress,
       msg: encodeJsonMessage(parsedExecuteMsg),
-      funds: [],
+      funds: (funds || []).map((c) => ({
+        denom: c.denom,
+        amount: c.amount,
+      })),
     });
 
     const fee = {
@@ -299,6 +326,7 @@ export function useNodeClient(): UseNodeClientReturn {
     uploadCode,
     listCodes,
     listContractsByCreator,
+    listContractsByCode,
     instantiate,
     execute,
     checkConnection,

@@ -3,12 +3,21 @@ import { type ChainContract } from '../../types';
 
 // Override codeIds here for passage-2 (mainnet). Leave "" if not deployed.
 const overrides: Record<string, string> = {
-  pg721: '',
-  pg721_minter: '',
-  marketplace_v2: '',
-  nft_vault: '',
-  stake_rewards: '',
-  vault_factory: '',
+  'pg721': '',
+  'pg721-minter': '',
+  'marketplace-v2': '',
+  'nft-vault': '',
+  'stake-rewards': '',
+  'vault-factory': '',
+  'auction-english': '',
+  'marketplace-legacy': '',
+  'pg721-legacy': '',
+  'pg721-metadata-onchain': '',
+  'minter-metadata-onchain': '',
+  'royalty-group': '',
+  'whitelist': '',
+  'relationship-follow': '',
+  'relationship-friend': '',
 };
 
 export const contracts: ChainContract[] = baseContracts.map((c) => ({

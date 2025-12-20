@@ -15,6 +15,11 @@ export type ChainProfile = {
     execute: string;        // e.g. '/cosmwasm/wasm/v1/execute'
   };
   signingScheme: 'secp256k1' | 'ethsecp256k1' | 'ed25519' | 'other';
+  gasPrice?: {
+      low?: number;
+      average?: number;
+      high?: number;
+  }
 };
 
 // Wallet types

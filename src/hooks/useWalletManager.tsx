@@ -46,9 +46,9 @@ export function WalletManagerProvider({ children }: WalletManagerProviderProps) 
               {
                 denom: activeChain.coinDenom?.toLowerCase() || 'upasg',
                 fixed_min_gas_price: 0,
-                low_gas_price: 0,
-                average_gas_price: 0.025,
-                high_gas_price: 0.04,
+                low_gas_price: activeChain.gasPrice?.low ?? 0,
+                average_gas_price: activeChain.gasPrice?.average ??  0.025,
+                high_gas_price: activeChain.gasPrice?.high ?? 0.04,
               },
             ],
           },

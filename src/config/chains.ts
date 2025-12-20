@@ -49,6 +49,11 @@ export const chainProfiles: ChainProfile[] = [
       execute: '/cosmwasm/wasm/v1/execute',
     },
     signingScheme: 'secp256k1',
+    gasPrice:{
+        low: 12.5,
+        average: 12.5,
+        high: 12.5
+    }
   }
 ];
 

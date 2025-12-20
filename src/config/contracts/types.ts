@@ -2,6 +2,7 @@ export type ContractMethodTemplate = {
   name: string;
   description?: string;
   sample: Record<string, unknown>;
+  needFunding?: boolean;
 };
 
 export type ChainContract = {
@@ -9,6 +10,7 @@ export type ChainContract = {
   label: string;
   codeId: string; // Leave empty ("") if not deployed on the network
   description?: string;
+  instantiate?: ContractMethodTemplate[];
   exec?: ContractMethodTemplate[];
   query?: ContractMethodTemplate[];
 };
