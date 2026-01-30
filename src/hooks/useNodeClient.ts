@@ -43,6 +43,19 @@ const buildFeeDenom = (coinDenom?: string) => {
   return `u${coinDenom.toLowerCase()}`;
 };
 
+const estimateStoreCodeGas = (wasmByteLength: number): string => {
+  // Base cost for MsgStoreCode + per-byte cost with 1.5x safety margin
+  const base = 1_500_000;
+  const perByte = 6;
+  const estimated = base + wasmByteLength * perByte;
+  const withMargin = Math.ceil(estimated * 1.5);
+  return String(Math.max(5_000_000, withMargin));
+};
+
+const calculateFeeAmount = (gasLimit: string, gasPrice: number): string => {
+  return String(Math.ceil(Number(gasLimit) * gasPrice));
+};
+
 const encodeJsonMessage = (msg: any) => new TextEncoder().encode(JSON.stringify(msg));
 
 const extractEventAttribute = (events: any[] | undefined, keys: string[]): string | undefined => {
@@ -71,6 +84,7 @@ export function useNodeClient(): UseNodeClientReturn {
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
 
   const feeDenom = buildFeeDenom(activeChain.coinDenom);
+  const chainGasPrice = activeChain.gasPrice?.average ?? 0.025;
 
   const buildSigner = useCallback(async () => {
     const queryClient = await CosmosClientFactory.createQueryClient(effectiveRpcUrl);
@@ -79,7 +93,7 @@ export function useNodeClient(): UseNodeClientReturn {
       chainId: activeChain.id,
       addressPrefix: prefix,
       queryClient,
-      gasPrice: '0.025',
+      gasPrice: String(chainGasPrice),
     };
 
     if (isExtensionConnected) {
@@ -206,7 +220,7 @@ export function useNodeClient(): UseNodeClientReturn {
   }, [effectiveRestUrl, effectiveRpcUrl]);
 
   const uploadCode = useCallback(async (
-    wasmBinary: ArrayBuffer, 
+    wasmBinary: ArrayBuffer,
     senderAddress: string
   ): Promise<UploadCodeResponse> => {
     const signer = await buildSigner();
@@ -215,28 +229,35 @@ export function useNodeClient(): UseNodeClientReturn {
       wasmByteCode: new Uint8Array(wasmBinary),
     });
 
+    const gasLimit = estimateStoreCodeGas(wasmBinary.byteLength);
+    const feeAmount = calculateFeeAmount(gasLimit, chainGasPrice);
+
     const fee = {
-      amount: [{ denom: feeDenom, amount: '250000' }],
-      gas: '250000',
+      amount: [{ denom: feeDenom, amount: feeAmount }],
+      gas: gasLimit,
     };
 
     const tx = await storeCode(signer, senderAddress, msg, fee, '');
-    const txResult = await tx.wait?.(60000, 3000);
+    const txResult = await tx.wait();
 
-    const codeId = extractEventAttribute(txResult?.events, ['code_id']);
+    const events = (txResult as any)?.events;
+    const codeId = extractEventAttribute(events, ['code_id']);
     const checksum = await sha256Hex(wasmBinary);
 
     if (!codeId) {
-      throw new Error('Upload succeeded but code_id was not found in transaction events');
+      throw new Error(
+        'Upload succeeded but code_id was not found in transaction events. ' +
+        'Check the transaction on a block explorer: ' + (tx.transactionHash || 'unknown tx')
+      );
     }
 
     return {
-      code_id: codeId || '',
+      code_id: codeId,
       checksum,
       txHash: tx.transactionHash,
-      height: txResult?.height ? Number(txResult.height) : undefined,
+      height: (txResult as any)?.height ? Number((txResult as any).height) : undefined,
     };
-  }, [buildSigner, feeDenom]);
+  }, [buildSigner, feeDenom, chainGasPrice]);
 
   const instantiate = useCallback(async (
     codeId: string, 
@@ -262,24 +283,28 @@ export function useNodeClient(): UseNodeClientReturn {
       funds: [],
     });
 
+    const gasLimit = '350000';
+    const feeAmount = calculateFeeAmount(gasLimit, chainGasPrice);
+
     const fee = {
-      amount: [{ denom: feeDenom, amount: '250000' }],
-      gas: '350000',
+      amount: [{ denom: feeDenom, amount: feeAmount }],
+      gas: gasLimit,
     };
 
     const tx = await instantiateContract(signer, senderAddress, msg, fee, '');
-    const txResult = await tx.wait?.(60000, 3000);
+    const txResult = await tx.wait();
 
-    const contractAddress = extractEventAttribute(txResult?.events, ['_contract_address', 'contract_address']);
+    const events = (txResult as any)?.events;
+    const contractAddress = extractEventAttribute(events, ['_contract_address', 'contract_address']);
 
     return {
       contract_address: contractAddress || '',
-      data: txResult?.rawLog || '',
-      logs: txResult?.events || [],
+      data: (txResult as any)?.rawLog || '',
+      logs: events || [],
       txHash: tx.transactionHash,
-      height: txResult?.height ? Number(txResult.height) : undefined,
+      height: (txResult as any)?.height ? Number((txResult as any).height) : undefined,
     };
-  }, [buildSigner, feeDenom]);
+  }, [buildSigner, feeDenom, chainGasPrice]);
 
   const execute = useCallback(async (
     contractAddress: string, 
@@ -306,21 +331,24 @@ export function useNodeClient(): UseNodeClientReturn {
       })),
     });
 
+    const gasLimit = '250000';
+    const feeAmount = calculateFeeAmount(gasLimit, chainGasPrice);
+
     const fee = {
-      amount: [{ denom: feeDenom, amount: '200000' }],
-      gas: '250000',
+      amount: [{ denom: feeDenom, amount: feeAmount }],
+      gas: gasLimit,
     };
 
     const tx = await executeContract(signer, senderAddress, msg, fee, '');
-    const txResult = await tx.wait?.(60000, 3000);
+    const txResult = await tx.wait();
 
     return {
-      data: txResult?.rawLog || '',
-      logs: txResult?.events || [],
+      data: (txResult as any)?.rawLog || '',
+      logs: (txResult as any)?.events || [],
       txHash: tx.transactionHash,
-      height: txResult?.height ? Number(txResult.height) : undefined,
+      height: (txResult as any)?.height ? Number((txResult as any).height) : undefined,
     };
-  }, [buildSigner, feeDenom]);
+  }, [buildSigner, feeDenom, chainGasPrice]);
 
   return {
     uploadCode,

@@ -37,6 +37,9 @@ export default defineConfig(({ mode }) => {
         util: 'util',
       },
     },
+    optimizeDeps: {
+      exclude: ['libsodium-wrappers-sumo', 'libsodium-sumo'],
+    },
     server: {
       port: devPort,
       proxy: {

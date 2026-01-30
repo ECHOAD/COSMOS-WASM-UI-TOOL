@@ -74,11 +74,23 @@ export function ArtifactsScreen() {
 
     try {
       const reader = new FileReader();
+
+      reader.onerror = () => {
+        const msg = 'Failed to read the WASM file';
+        updateArtifact(artifactId, { uploadStatus: 'error', error: msg });
+        addToast('error', 'File read error', msg);
+        setIsUploading(false);
+      };
+
       reader.onload = async (e) => {
         try {
           const arrayBuffer = e.target?.result as ArrayBuffer;
+          if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+            throw new Error('File is empty or could not be read');
+          }
+
           const result = await uploadCode(arrayBuffer, activeAddress);
-          
+
           updateArtifact(artifactId, {
             uploadStatus: 'uploaded',
             codeId: result.code_id,
@@ -91,22 +103,27 @@ export function ArtifactsScreen() {
             `Code ID: ${result.code_id}${result.txHash ? ` • Tx: ${result.txHash}` : ''}`
           );
         } catch (error) {
+          console.error('Artifact upload error:', error);
+          const errorMsg = error instanceof Error ? error.message : 'Upload failed';
           updateArtifact(artifactId, {
             uploadStatus: 'error',
-            error: error instanceof Error ? error.message : 'Upload failed',
+            error: errorMsg,
           });
-          addToast('error', 'Upload failed', error instanceof Error ? error.message : 'Unknown error');
+          addToast('error', 'Upload failed', errorMsg);
         } finally {
           setIsUploading(false);
         }
       };
+
       reader.readAsArrayBuffer(artifact.file);
     } catch (error) {
+      console.error('Artifact upload setup error:', error);
+      const errorMsg = error instanceof Error ? error.message : 'Upload failed';
       updateArtifact(artifactId, {
         uploadStatus: 'error',
-        error: error instanceof Error ? error.message : 'Upload failed',
+        error: errorMsg,
       });
-      addToast('error', 'Upload failed', error instanceof Error ? error.message : 'Unknown error');
+      addToast('error', 'Upload failed', errorMsg);
       setIsUploading(false);
     }
   };
@@ -254,7 +271,7 @@ export function ArtifactsScreen() {
                       {artifact.uploadStatus === 'pending' && (
                         <Button
                           onClick={() => handleUploadToNode(artifact.id)}
-                          disabled={isUploading || !wallet}
+                          disabled={isUploading }
                           size="sm"
                         >
                           Upload to Node
